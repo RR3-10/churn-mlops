@@ -1,0 +1,9 @@
+# One-command start:  docker compose up --build
+# API:  http://localhost:8000/docs
+services:
+  api:
+    build: .
+    image: churn-api:local
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
