@@ -1,0 +1,83 @@
+# Train and gate: on every pull request that touches training code or data, train the
+# candidates with MLflow and run the promotion gate against the champion on main.
+# Red run = the gate BLOCKED a model that is not better. Green = PROMOTED.
+name: train-and-gate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/train/**"
+      - "src/schema.py"
+      - "data/**"
+      - "artifacts/**"
+      - "requirements*.txt"
+      - ".github/workflows/train.yml"
+  workflow_dispatch:
+    inputs:
+      data_file:
+        description: "Data file to train on"
+        default: "data/churn_v1.csv"
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: train and gate
+    runs-on: ubuntu-latest
+    env:
+      MLFLOW_TRACKING_URI: sqlite:///mlflow.db
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+      GIT_SHA: ${{ github.sha }}
+      DATA_FILE: ${{ inputs.data_file || 'data/churn_v1.csv' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # we read the champion from main's history
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-*.txt
+      - run: pip install -r requirements-dev.txt -r requirements-train.txt
+
+      - name: Find the champion to beat (the one on main)
+        run: |
+          BASE="${{ github.event.pull_request.base.sha }}"
+          BASE="${BASE:-origin/main}"
+          if git show "$BASE:artifacts/champion.json" > "$RUNNER_TEMP/champion.json" 2>/dev/null; then
+            echo "Champion on main:"; cat "$RUNNER_TEMP/champion.json"
+          else
+            echo "No champion on main yet: the first good model will be promoted."
+            rm -f "$RUNNER_TEMP/champion.json"
+          fi
+
+      - name: Train the candidates (MLflow)
+        run: |
+          echo "BATCH=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          BATCH="${GITHUB_SHA::7}" python -m src.train.train_mlflow
+
+      - name: Promotion gate (exit code 1 = BLOCKED)
+        run: python -m src.train.promote --champion-file "$RUNNER_TEMP/champion.json" | tee gate.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Promotion gate"
+            echo '```'
+            cat gate.txt 2>/dev/null || echo "gate did not run"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the MLflow runs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mlflow-runs
+          path: |
+            mlflow.db
+            mlruns/
+            mlartifacts/
+          if-no-files-found: ignore
