@@ -1,0 +1,2 @@
+# Training-only packages (not in the API image)
+mlflow==3.17.0

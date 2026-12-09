@@ -1,0 +1,12 @@
+{
+  "model_version": "local",
+  "model": "hist_gboost_balanced",
+  "mlflow_run_id": "e8c5846faad44cca8d8b08a67405bb07",
+  "mlflow_model_version": 1,
+  "data_file": "data/churn_v1.csv",
+  "data_sha256": "76a6447e764b",
+  "f1": 0.59,
+  "auc": 0.767,
+  "p95_latency_ms": 8.14,
+  "promoted_at": "2026-12-08T19:06:14+00:00"
+}
