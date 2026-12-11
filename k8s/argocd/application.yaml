@@ -1,0 +1,22 @@
+# Argo CD watches the k8s/ folder on main and keeps the cluster equal to it.
+# Replace OWNER/REPO with your GitHub repository before applying.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: churn-api
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/OWNER/REPO.git
+    targetRevision: main
+    path: k8s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: churn
+  syncPolicy:
+    automated:
+      prune: true      # something deleted from Git is deleted from the cluster
+      selfHeal: true   # a manual change in the cluster is undone back to what Git says
+    syncOptions:
+      - CreateNamespace=true

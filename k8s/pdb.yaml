@@ -1,0 +1,11 @@
+# During voluntary disruptions (node drain, upgrades) at least one pod always stays up.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: churn-api
+  namespace: churn
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: churn-api
