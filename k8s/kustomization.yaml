@@ -11,5 +11,5 @@ resources:
   - pdb.yaml
 images:
   - name: churn-api
-    newName: churn-api
-    newTag: local
+    newName: ghcr.io/rr3-10/churn-mlops
+    newTag: "f24079a"

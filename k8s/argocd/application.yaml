@@ -8,7 +8,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/OWNER/REPO.git
+    repoURL: https://github.com/RR3-10/churn-mlops.git
     targetRevision: main
     path: k8s
   destination:
