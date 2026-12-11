@@ -1,0 +1,47 @@
+# GitOps: after CI pushes a new image on main, write its tag into k8s/kustomization.yaml
+# and commit it. Argo CD (in minikube) sees the commit and deploys it. Git is the record
+# of every deploy, and a rollback is "git revert" of one of these commits.
+name: gitops-update
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write   # commit the new tag
+
+concurrency:
+  group: gitops
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Point the manifests at the new image
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          TAG="${SHA::7}"
+          sed -i "s|^\(\s*newName:\).*|\1 ${IMAGE}|; s|^\(\s*newTag:\).*|\1 \"${TAG}\"|" k8s/kustomization.yaml
+          sed -i "s|https://github.com/OWNER/REPO.git|https://github.com/${GITHUB_REPOSITORY}.git|" k8s/argocd/application.yaml
+          git diff
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Commit (no change = nothing to do)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add k8s/
+          if git diff --cached --quiet; then echo "Already up to date."; exit 0; fi
+          git commit -m "deploy: churn-api ${TAG}"
+          git push
+          echo "### Deployed \`${TAG}\` to k8s/kustomization.yaml" >> "$GITHUB_STEP_SUMMARY"

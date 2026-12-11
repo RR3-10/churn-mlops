@@ -1,0 +1,15 @@
+# GitOps: this file is the single source of truth for what runs in the cluster.
+# CI (.github/workflows/gitops.yml) updates newName/newTag after each image push;
+# Argo CD sees the commit and rolls it out. Rollback = revert that commit.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - deployment.yaml
+  - service.yaml
+  - pdb.yaml
+images:
+  - name: churn-api
+    newName: churn-api
+    newTag: local

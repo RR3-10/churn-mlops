@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: churn-api
+  namespace: churn
+  labels:
+    app: churn-api
+spec:
+  replicas: 2                  # two pods: one can die and the service keeps answering
+  revisionHistoryLimit: 5      # keep old ReplicaSets so "kubectl rollout undo" works
+  selector:
+    matchLabels:
+      app: churn-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0        # never go below 2 ready pods during a deploy
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: churn-api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: churn-api      # the real name and tag are set in kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: churn-api-config
+          resources:
+            requests:            # what the scheduler reserves for the pod
+              cpu: 100m
+              memory: 256Mi
+            limits:              # the most it may use; over the memory limit it is restarted
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:          # gives the model time to load before the other probes start
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:        # not ready = no traffic sent to this pod
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:         # stuck = Kubernetes restarts the container
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
