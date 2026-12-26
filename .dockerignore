@@ -16,3 +16,7 @@ docs
 k8s
 scripts
 *.md
+# the agent's knowledge base is markdown, and it must be in the agent image (Project Part 2)
+!knowledge/*.md
+eval
+monitoring

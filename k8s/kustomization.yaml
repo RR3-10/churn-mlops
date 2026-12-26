@@ -1,5 +1,5 @@
 # GitOps: this file is the single source of truth for what runs in the cluster.
-# CI (.github/workflows/gitops.yml) updates newName/newTag after each image push;
+# CI (.github/workflows/gitops.yml) updates newName/newTag of both images after each push;
 # Argo CD sees the commit and rolls it out. Rollback = revert that commit.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -9,7 +9,17 @@ resources:
   - deployment.yaml
   - service.yaml
   - pdb.yaml
+  - ollama.yaml   # Part 2: the LLM server
+  - agent.yaml    # Part 2: the LLM agent
+configMapGenerator:
+  - name: agent-config          # a new hash on every change, so the pods restart with the new settings
+    namespace: churn
+    envs:
+      - agent-config.env
 images:
   - name: churn-api
     newName: ghcr.io/rr3-10/churn-mlops
+    newTag: "f24079a"
+  - name: churn-agent
+    newName: ghcr.io/rr3-10/churn-mlops-agent
     newTag: "f24079a"

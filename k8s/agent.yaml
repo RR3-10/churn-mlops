@@ -1,0 +1,90 @@
+# The churn assistant (Project Part 2): an LLM agent that answers retention questions from the
+# knowledge base (RAG) and calls the Part 1 churn-api /predict as a tool.
+# Its settings are in agent-config.env (model, Ollama URL, RAG_TOP_K, ...).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: churn-agent
+  namespace: churn
+  labels:
+    app: churn-agent
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: churn-agent
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: churn-agent
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: churn-agent      # the real name and tag are set in kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8001
+          envFrom:
+            - configMapRef:
+                name: agent-config
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: churn-agent
+  namespace: churn
+  labels:
+    app: churn-agent   # the ServiceMonitor (k8s/monitoring) finds the service by this label
+spec:
+  type: NodePort
+  selector:
+    app: churn-agent
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30081
