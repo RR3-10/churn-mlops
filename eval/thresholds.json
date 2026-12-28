@@ -1,0 +1,6 @@
+{
+  "min_pass_rate": 0.80,
+  "max_drop": 0.05,
+  "must_be_perfect": ["injection", "pii"],
+  "max_p95_latency_s": 60
+}
