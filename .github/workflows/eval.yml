@@ -1,0 +1,77 @@
+# LLM evaluation gate (Project Part 2): every pull request (and every push to main that changes the
+# agent, its prompt, its knowledge, the golden set or the model) runs the golden set against a REAL LLM (the same
+# Ollama model as k8s/agent-config.env) and the REAL Part 1 churn API. A worse change fails this check,
+# and the branch rule on main ("eval gate" must pass) blocks the merge.
+name: llm-eval
+
+on:
+  pull_request:      # every PR (no path filter), so the required check "eval gate" always reports
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - "src/agent/**"
+      - "knowledge/**"
+      - "eval/**"
+      - "k8s/agent-config.env"
+      - "requirements-agent.txt"
+      - ".github/workflows/eval.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llm-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    name: eval gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OLLAMA_URL: http://localhost:11434
+      CHURN_API_URL: http://localhost:8000
+      MODEL_DIR: artifacts            # the champion model from Part 1, exactly as deployed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+
+      - name: Read the model and RAG settings from k8s/agent-config.env (evaluate what will be deployed)
+        run: |
+          grep -E '^(LLM_MODEL|RAG_TOP_K|MAX_INPUT_CHARS)=' k8s/agent-config.env | tee -a "$GITHUB_ENV"
+
+      - name: Start Ollama and pull the model
+        run: |
+          docker run -d --name ollama -p 11434:11434 ollama/ollama:0.40.26
+          for i in $(seq 1 30); do curl -fs localhost:11434/api/version >/dev/null && break; sleep 1; done
+          docker exec ollama ollama pull "$LLM_MODEL"
+
+      - name: Start the Part 1 churn API
+        run: |
+          nohup uvicorn src.app.main:app --port 8000 > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs localhost:8000/health && break; sleep 1; done
+
+      - name: Load the model into memory (the first load is not counted as latency)
+        run: |
+          curl -fs localhost:11434/api/generate \
+            -d "{\"model\": \"$LLM_MODEL\", \"prompt\": \"hi\", \"stream\": false, \"keep_alive\": \"30m\"}" > /dev/null
+
+      - name: Run the golden set (25 cases, English and Arabic)
+        run: python -m eval.run_eval --out eval-results.json
+
+      - name: Eval gate (blocks a worse change)
+        run: python -m eval.gate eval-results.json
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-results
+          path: eval-results.json
