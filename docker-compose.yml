@@ -1,5 +1,12 @@
-# One-command start:  docker compose up --build
-# API:  http://localhost:8000/docs
+# One-command start of the whole system on your laptop:
+#   docker compose up --build
+#   (first time only, pull the model:  docker compose exec ollama ollama pull qwen2.5:3b)
+# Churn API (Part 1):   http://localhost:8000/docs
+# Assistant (Part 2):   http://localhost:8001/docs
+# Ollama:               http://localhost:11434
+#
+# Short of memory for Ollama inside minikube? Run only Ollama here (docker compose up -d ollama)
+# and set OLLAMA_URL in k8s/agent.yaml to http://host.minikube.internal:11434 (see README).
 services:
   api:
     build: .
@@ -7,3 +14,30 @@ services:
     ports:
       - "8000:8000"
     restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.40.26
+    ports:
+      - "11434:11434"
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    image: churn-agent:local
+    ports:
+      - "8001:8001"
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      CHURN_API_URL: http://api:8000
+      LLM_MODEL: qwen2.5:3b
+    depends_on: [api, ollama]
+    restart: unless-stopped
+
+volumes:
+  ollama-models:

@@ -1,0 +1,113 @@
+# The LLM server (Project Part 2): Ollama serving the model chosen in Lab 6 (choose_model.py).
+# The model name lives in one place: LLM_MODEL in agent-config.env.
+# The init container pulls the model into the volume once; later restarts reuse it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ollama-models
+  namespace: churn
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  namespace: churn
+  labels:
+    app: ollama
+spec:
+  replicas: 1               # one copy: the model needs ~3 GiB of RAM, and the volume is ReadWriteOnce
+  strategy:
+    type: Recreate          # the old pod must release the volume before the new one starts
+  selector:
+    matchLabels:
+      app: ollama
+  template:
+    metadata:
+      labels:
+        app: ollama
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000       # lets the non-root user write the model volume
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: pull-model
+          image: ollama/ollama:0.40.26
+          command: ["sh", "-c"]
+          args:
+            - |
+              ollama serve & pid=$!
+              until ollama list >/dev/null 2>&1; do sleep 1; done
+              ollama pull "$LLM_MODEL"
+              kill $pid
+          env: &ollama-env
+            - name: LLM_MODEL
+              valueFrom:
+                configMapKeyRef: {name: agent-config, key: LLM_MODEL}
+            - {name: OLLAMA_MODELS, value: /models}
+            - {name: HOME, value: /tmp}
+            - {name: OLLAMA_KEEP_ALIVE, value: "30m"}   # keep the model loaded between requests
+            - {name: OLLAMA_NUM_PARALLEL, value: "1"}
+          securityContext: &ollama-sec
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts: &ollama-mounts
+            - {name: models, mountPath: /models}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: ollama
+          image: ollama/ollama:0.40.26
+          ports:
+            - name: http
+              containerPort: 11434
+          env: *ollama-env
+          resources:
+            requests:
+              cpu: "1"
+              memory: 3Gi
+            limits:
+              cpu: "4"
+              memory: 6Gi
+          startupProbe:
+            httpGet: {path: /api/tags, port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /api/tags, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/version, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext: *ollama-sec
+          volumeMounts: *ollama-mounts
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: ollama-models
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: churn
+spec:
+  selector:
+    app: ollama
+  ports:
+    - name: http
+      port: 11434
+      targetPort: http

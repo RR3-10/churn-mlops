@@ -1,6 +1,7 @@
-# Churn Prediction Service: a production-grade ML service
+# Churn Prediction Service and Churn Assistant
 
-AI381 Machine Learning Operations, Project Part 1, Group 28.
+AI381 Machine Learning Operations, Group 28. **Part 1:** a production-grade ML service (below).
+**Part 2:** an LLM assistant on top of it, operated: [jump to Part 2](#project-part-2-the-churn-assistant-llm-agent).
 
 A FastAPI service that predicts whether a customer will churn. It is tested, packaged in a hardened
 Docker image, trained and gated with MLflow, built and scanned by CI, and deployed to minikube by
@@ -99,10 +100,88 @@ k8s/                       Kustomize manifests (the GitOps source of truth), Arg
 scripts/                   deploy, smoke test, chaos test, Argo CD install
 ```
 
-## Team
+## Team (Part 1)
 
 | Part | Owner | Files |
 |---|---|---|
 | 1. Service, tests, Docker | Member 1 | `src/app`, `src/schema.py`, `src/train/train.py`, `tests/test_api.py`, `tests/test_model.py`, `Dockerfile`, `README.md` |
 | 2. CI, MLflow, promotion gate | Member 2 | `.github/workflows/ci.yml`, `train.yml`, `src/train/train_mlflow.py`, `src/train/promote.py`, `artifacts/`, `docs/MLOPS.md` |
 | 3. Kubernetes, GitOps, operations | Member 3 | `k8s/`, `.github/workflows/gitops.yml`, `scripts/`, `RUNBOOK.md`, `COST.md`, `docs/ARCHITECTURE.md` |
+
+---
+
+# Project Part 2: the churn assistant (LLM agent)
+
+An assistant for the retention team. Ask in **English or Arabic**; it answers policy questions from the
+company documents (RAG) and calls the **Part 1 `/predict` service as a tool** for customer risk. The LLM is
+`qwen2.5:3b` served by **Ollama inside minikube**, deployed by **Argo CD**, evaluated in **CI** on a golden set,
+protected by **guardrails**, traced in **Jaeger** and monitored in **Grafana** with an **SLO** and alerts.
+
+```bash
+curl -X POST $(minikube ip):30081/chat -H "Content-Type: application/json" \
+  -d '{"message": "Customer: 3 months, 89.5 JOD a month, 4 support calls, month-to-month, fiber. Will they churn?"}'
+```
+
+```json
+{"answer": "Churn probability: 95% (high risk). The retention team should call within 48 hours and offer a 25% discount for 6 months on a one-year or two-year contract.",
+ "tool_calls": [{"name": "predict_churn", "result": {"churn_probability": 0.9539, "risk_level": "high"}}],
+ "sources": ["retention_policy.md#Offers for high-risk customers"], "prompt_tokens": 2269, "completion_tokens": 112,
+ "trace_id": "36b230c74eff04dcc9648170a787dad8"}
+```
+
+## What is where
+
+| Requirement | Where | Proof |
+|---|---|---|
+| LLM served in minikube via Argo CD | `k8s/ollama.yaml`, `k8s/agent.yaml`, `k8s/agent-config.env` | Argo CD app `churn-api` |
+| Agent calls `/predict` as a tool (+ RAG) | `src/agent/` (`agent.py`, `tools.py`, `retriever.py`), `knowledge/` | `tests/test_agent.py` (real Part 1 API) |
+| Golden-set evaluation in CI that blocks a worse change | `eval/`, `.github/workflows/eval.yml` | measured: a worse prompt scored 60% and was **BLOCKED** |
+| Guardrails: PII, prompt injection, input limits | `src/agent/guardrails.py`, `src/agent/grounding.py` | `tests/test_guardrails.py` (English + Arabic attacks) |
+| Tracing of LLM, retrieval and tool calls | `src/agent/telemetry.py`, `k8s/monitoring/jaeger.yaml` | Jaeger: `agent.chat`, `retrieval.*`, `llm.chat`, `tool.predict_churn` |
+| Grafana dashboard: golden signals, tokens, drift | `k8s/monitoring/agent-dashboard.json` (built by `monitoring/build_dashboard.py`) | 19 panels |
+| SLO with an alert | `k8s/monitoring/slo-rules.yaml` | 99% of `/chat` succeed; multi-window burn-rate alerts |
+| Cost with unit costs and a measured optimisation | [COST.md](COST.md#project-part-2-the-llm-assistant) | `scripts/measure_cost.py`, `scripts/load_test.py` |
+| Model-selection memo (3 LLMs) | [docs/MODEL_MEMO.md](docs/MODEL_MEMO.md) | all numbers measured on the golden set |
+| Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#part-2-the-churn-assistant-llm-agent) | |
+| Operations, fault drill | [RUNBOOK.md](RUNBOOK.md#part-2-the-churn-assistant-llm-agent) | `scripts/fault_demo.sh` |
+
+## Run it on a laptop (no Kubernetes)
+
+```bash
+docker compose up -d --build                         # churn-api :8000, ollama :11434, agent :8001
+docker compose exec ollama ollama pull qwen2.5:3b    # first time only (~2 GB)
+open http://localhost:8001/docs                      # or the curl above on port 8001
+```
+
+## Run it in minikube (GitOps)
+
+See [RUNBOOK.md section 6](RUNBOOK.md#6-start-everything-once): `minikube start --cpus=4 --memory=8192`,
+`./scripts/install_argocd.sh ...`, `./scripts/install_monitoring.sh`, `./scripts/smoke_test_agent.sh`.
+With less than 12 GiB of RAM, run Ollama with Docker Compose next to the cluster (explained there).
+
+## Develop and evaluate
+
+```bash
+pip install -r requirements-dev.txt
+pytest                                    # all tests; the LLM is faked, no Ollama needed
+# the golden set against a real LLM (needs Ollama with the model, and the Part 1 API on :8000):
+MODEL_DIR=artifacts uvicorn src.app.main:app --port 8000 &
+OLLAMA_URL=http://localhost:11434 CHURN_API_URL=http://localhost:8000 python -m eval.run_eval
+python -m eval.gate eval/results.json     # PASSED or BLOCKED, as in CI
+```
+
+## Measured results (qwen2.5:3b, 4 CPUs, no GPU)
+
+| Metric | Value |
+|---|---|
+| Golden set | **96%** (24/25); Arabic 9/9; injection and PII 100% |
+| Latency | policy question ~6 s, prediction ~20 s (two LLM calls), p95 17.7 s |
+| Cost | ~$0.47 per 1,000 questions on one B4s v2 VM ([COST.md](COST.md#project-part-2-the-llm-assistant)) |
+
+## Team (Part 2)
+
+| Part | Owner | Files |
+|---|---|---|
+| A. LLM serving and the agent | Rashed Moukattash | `src/agent/` (agent, llm, tools, retriever, grounding, cache, config, main), `knowledge/`, `Dockerfile.agent`, `k8s/ollama.yaml`, `k8s/agent.yaml`, `k8s/agent-config.env`, `docker-compose.yml`, CI and GitOps for two images, `tests/test_agent.py`, `tests/test_llm_manifests.py`, `tests/test_cache.py` |
+| B. Evaluation and guardrails | Ibrahim Alzoubi | `src/agent/guardrails.py`, `eval/`, `.github/workflows/eval.yml`, `tests/test_guardrails.py`, `tests/test_eval.py` |
+| C. Observability, SLO and cost | Mohammad | `src/agent/telemetry.py`, `k8s/monitoring/` (Jaeger, SLO, dashboard), `k8s/argocd/monitoring.yaml`, `monitoring/`, `scripts/` (monitoring, load test, cost, faults), `COST.md`, `docs/MODEL_MEMO.md`, `docs/ARCHITECTURE.md`, `RUNBOOK.md`, `tests/test_telemetry.py` |

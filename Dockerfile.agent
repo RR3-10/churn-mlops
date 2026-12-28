@@ -1,0 +1,32 @@
+# The churn assistant (LLM agent) image, Project Part 2. Same hardening as the Part 1 image:
+# pinned base, multi-stage, no build tools in the runtime image, non-root UID 10001.
+# The LLM itself is NOT in this image: it is served by Ollama (k8s/ollama.yaml).
+FROM python:3.12.16-slim-trixie AS builder
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+COPY requirements-agent.txt .
+RUN pip install -r requirements-agent.txt
+
+
+FROM python:3.12.16-slim-trixie AS runtime
+LABEL org.opencontainers.image.title="churn-agent" \
+      org.opencontainers.image.description="AI381 churn assistant: LLM agent with RAG and the /predict tool"
+ARG GIT_SHA=local
+ENV PATH="/opt/venv/bin:$PATH" \
+    KNOWLEDGE_DIR=/app/knowledge \
+    GIT_SHA=$GIT_SHA \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+RUN groupadd --system --gid 10001 app && \
+    useradd --system --uid 10001 --gid app --no-create-home app
+WORKDIR /app
+COPY --from=builder /opt/venv /opt/venv
+COPY src/__init__.py src/__init__.py
+COPY src/agent/ src/agent/
+COPY knowledge/ knowledge/
+USER 10001
+EXPOSE 8001
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=4).status == 200 else 1)"]
+CMD ["uvicorn", "src.agent.main:app", "--host", "0.0.0.0", "--port", "8001"]

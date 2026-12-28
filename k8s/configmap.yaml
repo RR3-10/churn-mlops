@@ -1,0 +1,9 @@
+# Settings the API reads at startup. Change them here (in Git), never by hand in the cluster.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: churn-api-config
+  namespace: churn
+data:
+  CHURN_THRESHOLD: "0.5"
+  LOG_LEVEL: "INFO"

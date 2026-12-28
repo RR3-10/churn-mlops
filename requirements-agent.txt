@@ -1,0 +1,6 @@
+# The agent service (Project Part 2). Kept apart from requirements.txt so the Part 1 image stays small.
+fastapi==0.143.0
+uvicorn==0.54.0
+pydantic==2.14.0
+httpx==0.28.1
+# observability (Part C): Prometheus metrics and OpenTelemetry traces to Jaeger
