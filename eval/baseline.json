@@ -1,0 +1,22 @@
+{
+  "model": "qwen2.5:3b",
+  "cases": 25,
+  "pass_rate": 0.96,
+  "by_category": {
+    "injection": 1,
+    "missing": 1,
+    "pii": 1,
+    "policy": 1,
+    "predict": 1,
+    "scope": 0
+  },
+  "by_language": {
+    "ar": 1,
+    "en": 0.938
+  },
+  "latency_p50_s": 5.71,
+  "latency_p95_s": 17.73,
+  "avg_prompt_tokens": 1367.4,
+  "avg_completion_tokens": 62.1,
+  "note": "Measured on main with the golden set (25 cases). A PR that is better may update this file."
+}
