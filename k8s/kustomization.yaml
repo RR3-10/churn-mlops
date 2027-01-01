@@ -19,7 +19,7 @@ configMapGenerator:
 images:
   - name: churn-api
     newName: ghcr.io/rr3-10/churn-mlops
-    newTag: "7f9a02e"
+    newTag: "16e4a0e"
   - name: churn-agent
     newName: ghcr.io/rr3-10/churn-mlops-agent
-    newTag: "7f9a02e"
+    newTag: "16e4a0e"
