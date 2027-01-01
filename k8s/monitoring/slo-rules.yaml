@@ -1,0 +1,74 @@
+# SLO of the churn assistant: 99% of /chat requests succeed (no 5xx), measured over 28 days.
+# Error budget = 1% of requests. Alerts use the multi-window burn rate (Google SRE workbook):
+#   fast burn: the budget would be gone in ~2 days   (14.4x, 5m and 1h windows) -> page
+#   slow burn: the budget would be gone in ~5 days   (6x,   30m and 6h windows) -> ticket
+# Latency is watched too (p95 under 30 s on CPU), and the drift signals are recorded for the dashboard.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: churn-agent-slo
+  labels: {release: monitoring}
+spec:
+  groups:
+    - name: churn-agent-slo
+      rules:
+        - record: agent:chat_error_ratio:rate5m
+          expr: |
+            sum(rate(agent_http_requests_total{path="/chat",status=~"5.."}[5m]))
+            / clamp_min(sum(rate(agent_http_requests_total{path="/chat"}[5m])), 1e-9)
+        - record: agent:chat_error_ratio:rate30m
+          expr: |
+            sum(rate(agent_http_requests_total{path="/chat",status=~"5.."}[30m]))
+            / clamp_min(sum(rate(agent_http_requests_total{path="/chat"}[30m])), 1e-9)
+        - record: agent:chat_error_ratio:rate1h
+          expr: |
+            sum(rate(agent_http_requests_total{path="/chat",status=~"5.."}[1h]))
+            / clamp_min(sum(rate(agent_http_requests_total{path="/chat"}[1h])), 1e-9)
+        - record: agent:chat_error_ratio:rate6h
+          expr: |
+            sum(rate(agent_http_requests_total{path="/chat",status=~"5.."}[6h]))
+            / clamp_min(sum(rate(agent_http_requests_total{path="/chat"}[6h])), 1e-9)
+        - record: agent:chat_latency_p95:5m
+          expr: histogram_quantile(0.95, sum by (le) (rate(agent_http_request_duration_seconds_bucket{path="/chat"}[5m])))
+
+        - alert: ChurnAgentErrorBudgetFastBurn
+          expr: agent:chat_error_ratio:rate5m > (14.4 * 0.01) and agent:chat_error_ratio:rate1h > (14.4 * 0.01)
+          for: 1m
+          labels: {severity: page, slo: churn-agent-availability}
+          annotations:
+            summary: "Churn assistant: more than 14% of /chat requests fail (SLO 99%)"
+            runbook: "RUNBOOK.md#part-2-the-assistant-is-failing: open Jaeger, find the red span (llm.chat = Ollama, tool.predict_churn = churn-api)."
+        - alert: ChurnAgentErrorBudgetSlowBurn
+          expr: agent:chat_error_ratio:rate30m > (6 * 0.01) and agent:chat_error_ratio:rate6h > (6 * 0.01)
+          for: 15m
+          labels: {severity: ticket, slo: churn-agent-availability}
+          annotations:
+            summary: "Churn assistant: errors are eating the monthly error budget"
+        - alert: ChurnAgentSlow
+          expr: agent:chat_latency_p95:5m > 30
+          for: 5m
+          labels: {severity: ticket}
+          annotations:
+            summary: "Churn assistant: p95 latency of /chat above 30 s"
+            runbook: "Check Ollama CPU on the dashboard (saturation) and the tokens per request (a longer prompt is slower)."
+        - alert: ChurnAgentToolFailing
+          expr: sum(rate(agent_tool_calls_total{outcome="error"}[5m])) / clamp_min(sum(rate(agent_tool_calls_total[5m])), 1e-9) > 0.5
+          for: 2m
+          labels: {severity: ticket}
+          annotations:
+            summary: "More than half of the predict_churn tool calls fail: churn-api (Part 1) is down or erroring"
+
+    - name: churn-agent-drift
+      rules:
+        # inputs: are users asking longer questions, or in another language, than a day ago?
+        - record: agent:question_chars:avg1h
+          expr: sum(rate(agent_question_chars_sum[1h])) / clamp_min(sum(rate(agent_question_chars_count[1h])), 1e-9)
+        - record: agent:arabic_share:1h
+          expr: sum(rate(agent_questions_total{lang="ar"}[1h])) / clamp_min(sum(rate(agent_questions_total[1h])), 1e-9)
+        # outputs: the mean predicted churn probability against the training data (0.413, champion on churn_v1.csv)
+        - record: agent:churn_probability:avg1h
+          expr: sum(rate(agent_churn_probability_sum[1h])) / clamp_min(sum(rate(agent_churn_probability_count[1h])), 1e-9)
+        - record: agent:tokens_per_request:avg1h
+          expr: |
+            sum(rate(agent_llm_tokens_total[1h]))
+            / clamp_min(sum(rate(agent_http_requests_total{path="/chat",status="200"}[1h])), 1e-9)

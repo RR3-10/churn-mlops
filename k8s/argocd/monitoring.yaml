@@ -1,0 +1,20 @@
+# Argo CD Application for the observability of the churn assistant (Jaeger, ServiceMonitor, SLO rules, dashboard).
+# Apply it after kube-prometheus-stack is installed (scripts/install_monitoring.sh does both).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: churn-monitoring
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/RR3-10/churn-mlops.git
+    targetRevision: main
+    path: k8s/monitoring
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: churn
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
