@@ -1,0 +1,11 @@
+# Tells Prometheus to scrape the agent's /metrics every 15 s.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: churn-agent
+  labels: {release: monitoring}
+spec:
+  selector:
+    matchLabels: {app: churn-agent}
+  endpoints:
+    - {port: http, path: /metrics, interval: 15s}

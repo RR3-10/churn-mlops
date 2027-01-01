@@ -1,0 +1,20 @@
+# kube-prometheus-stack (Prometheus, Alertmanager, Grafana), sized for minikube. Same settings as Lab 5.
+# Installed by scripts/install_monitoring.sh (helm, chart version pinned there).
+alertmanager:
+  alertmanagerSpec:
+    resources: {requests: {cpu: 20m, memory: 64Mi}}
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    resources: {requests: {cpu: 100m, memory: 400Mi}}
+    serviceMonitorSelectorNilUsesHelmValues: false   # pick up our ServiceMonitor in namespace churn
+    ruleSelectorNilUsesHelmValues: false              # pick up our PrometheusRule (the SLO)
+grafana:
+  adminPassword: change-me-in-class
+  service: {type: NodePort, nodePort: 30300}
+  sidecar:
+    dashboards: {enabled: true, label: grafana_dashboard, searchNamespace: ALL}   # loads our dashboard ConfigMap
+kubeEtcd: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}

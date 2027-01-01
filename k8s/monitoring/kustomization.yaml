@@ -1,0 +1,19 @@
+# Observability of the churn assistant (Project Part 2, part C), synced by its own Argo CD Application
+# (k8s/argocd/monitoring.yaml): Jaeger for traces, the ServiceMonitor, the SLO rules and the dashboard.
+# Separate from k8s/ because ServiceMonitor and PrometheusRule exist only after kube-prometheus-stack is
+# installed: the main app must deploy even without them. Until then the agent works, its spans just go nowhere.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: churn
+resources:
+  - jaeger.yaml
+  - servicemonitor.yaml
+  - slo-rules.yaml
+configMapGenerator:
+  - name: churn-agent-dashboard
+    files:
+      - agent-dashboard.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"   # the Grafana sidecar loads every ConfigMap with this label
